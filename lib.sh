@@ -43,6 +43,36 @@ function write_line_in_file_if_not_exists() {
     fi
 }
 
+# Check access to a repository before installing packages.
+# $1	->	git repo to check
+# Returns 0 when accessible, 1 when inaccessible/not found, 2 when status is ambiguous.
+function git_check_repo() {
+	local repo="$1"
+	local check_output
+	local check_status
+
+	check_output=$(git ls-remote --exit-code "$repo" HEAD 2>&1)
+	check_status=$?
+	if [[ $check_status -eq 0 ]]; then
+		echo -e "\e[32mAccessible\e[0m $repo"
+		return 0
+	elif [[ "$check_output" =~ [Pp]ermission\ denied|[Aa]uthentication\ failed|[Aa]ccess\ denied|[Cc]ould\ not\ resolve\ host|[Cc]onnection\ timed\ out|[Nn]etwork\ is\ unreachable|[Hh]ost\ key\ verification\ failed ]]; then
+		echo -e "\e[31mExists or may exist, but inaccessible (network or credentials)\e[0m $repo" >&2
+		return 1
+	elif [[ "$check_output" =~ [Rr]epository\ not\ found|[Pp]roject\ not\ found|[Rr]emote\ repository\ does\ not\ exist ]]; then
+		if [[ "$check_output" =~ [Oo]r\ you\ don.t\ have\ permission|[Nn]o\ permission|[Nn]ot\ have\ permission ]]; then
+			echo -e "\e[33mNot found or inaccessible; server does not distinguish the two\e[0m $repo" >&2
+			return 2
+		else
+			echo -e "\e[31mRepository does not exist (or is hidden from this account)\e[0m $repo" >&2
+			return 1
+		fi
+	else
+		echo -e "\e[33mCould not determine repository status: $check_output\e[0m $repo" >&2
+		return 2
+	fi
+}
+
 # Clone a git repo using $1 as dest folder and $2 as git url
 function git_clone_if_not_exists() {
     echo -n -e "Check for \e[33m$1\e[0m repo "
