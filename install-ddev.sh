@@ -2,7 +2,7 @@
 
 # TODO: Check environments using array
 
-Version=2.0.4
+Version=2.0.5
 INSTALL_ALL=0
 ENV_DDEV_GSOAP_TEMPLATES="DDEV_GSOAP_TEMPLATES"
 ENV_DDEV_ROOT_PATH="DDEV_ROOT"
@@ -118,7 +118,7 @@ function install_if_not_exists() {
 
 # Create $1 folder if does not exists
 function dir_create_if_not_exists() {
-    echo -n -e "Checking for \e[33m$1\e[0m folder "
+    echo -n -e "Check for \e[33m$1\e[0m folder "
     if [[ ! -d "$1" ]]; then
         mkdir -p "$1"
         if [[ ! -d "$1" ]]; then
@@ -133,7 +133,7 @@ function dir_create_if_not_exists() {
 
 # Clone a git repo using $1 as dest folder and $2 as git url
 function git_clone_if_not_exists() {
-    echo -n -e "Check for \e[33m$1\e[0m repo "
+    echo -n -e "Check \e[33m$1\e[0m repo folder"
     if git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         local current_remote
         current_remote=$(git -C "$1" remote get-url origin 2>/dev/null) || {
@@ -164,30 +164,32 @@ function git_clone_if_not_exists() {
 }
 
 # Check access to a repository before installing packages.
+# $1	->	git repo to check
 # Returns 0 when accessible, 1 when inaccessible/not found, 2 when status is ambiguous.
 function git_check_repo() {
 	local repo="$1"
 	local check_output
 	local check_status
-
+	
+	echo -n -e "Check access for \e[33m$1\e[0m repo "
 	check_output=$(git ls-remote --exit-code "$repo" HEAD 2>&1)
 	check_status=$?
 	if [[ $check_status -eq 0 ]]; then
-		echo -e "\e[32mAccessible\e[0m $repo"
+		echo -e "\e[32mOK\e[0m"
 		return 0
 	elif [[ "$check_output" =~ [Pp]ermission\ denied|[Aa]uthentication\ failed|[Aa]ccess\ denied|[Cc]ould\ not\ resolve\ host|[Cc]onnection\ timed\ out|[Nn]etwork\ is\ unreachable|[Hh]ost\ key\ verification\ failed ]]; then
-		echo -e "\e[31mExists or may exist, but inaccessible (network or credentials)\e[0m $repo" >&2
+		echo -e "\e[31mExists or may exist, but inaccessible (network or credentials)\e[0m" >&2
 		return 1
 	elif [[ "$check_output" =~ [Rr]epository\ not\ found|[Pp]roject\ not\ found|[Rr]emote\ repository\ does\ not\ exist ]]; then
 		if [[ "$check_output" =~ [Oo]r\ you\ don.t\ have\ permission|[Nn]o\ permission|[Nn]ot\ have\ permission ]]; then
-			echo -e "\e[33mNot found or inaccessible; server does not distinguish the two\e[0m $repo" >&2
+			echo -e "\e[33mNot found or inaccessible; server does not distinguish the two\e[0m" >&2
 			return 2
 		else
-			echo -e "\e[31mRepository does not exist (or is hidden from this account)\e[0m $repo" >&2
+			echo -e "\e[31mRepository does not exist (or is hidden from this account)\e[0m" >&2
 			return 1
 		fi
 	else
-		echo -e "\e[33mCould not determine repository status: $check_output\e[0m $repo" >&2
+		echo -e "\e[33mCould not determine repository status: $check_output\e[0m" >&2
 		return 2
 	fi
 }
