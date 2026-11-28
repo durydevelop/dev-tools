@@ -1,191 +1,272 @@
-﻿##
-#Defaults
-$DEFAULT_DDEV_ROOT_PATH="$HOME/Dev"
+[CmdletBinding()]
+param(
+    [Alias('p')]
+    [string]$Path,
+    [Alias('h')]
+    [switch]$Help
+)
 
-#Params
-$Version="0.0.1"
-$ENV_DDEV_GSOAP_TEMPLATES="DDEV_GSOAP_TEMPLATES"
-$ENV_DDEV_ROOT_PATH="DDEV_ROOT"
-$ENV_DDEV_TOOLS_PATH="DDEV_TOOLS"
+$Version = '1.0.2'
+$DefaultDdevRootPath = Join-Path -Path $HOME -ChildPath 'Dev'
 
+$RepoDevTools = 'git@github.com:durydevelop/dev-tools.git'
+$RepoDpplib = 'git@gitlab.com:durydevelop/cpp/lib/dpplib.git'
+$RepoDpplibMcu = 'git@gitlab.com:durydevelop/cpp/lib-mcu/dpplibmcu.git'
+$RepoDwebsocket = 'git@gitlab.com:durydevelop/cpp/lib/dwebsocket.git'
+$RepoRaywui = 'git@gitlab.com:durydevelop/cpp/lib-mcu/raywui.git'
+$RepoQtAds = 'https://github.com/githubuser0xFFFF/Qt-Advanced-Docking-System.git'
 
-function CheckExecutionPolicy {
-    # Attivazione esecuzione script ps1
-    $ret=Get-ExecutionPolicy
-    if ($ret -eq 'Restricted') {
-        Write-Host -ForegroundColor Green "Attivo esecuzione script ps1"
-        Set-ExecutionPolicy RemoteSigned -Force
+function Show-Usage {
+    Write-Host "Install Dury Develop Framework repositories and configure user environment."
+    Write-Host "Usage: .\install-ddev.ps1 [-Path <path>] [-Help]"
+    Write-Host "Options:"
+    Write-Host "  -Path, -p <path>  Install in the specified folder."
+    Write-Host "  -Help, -h          Print this help."
+    Write-Host "The script checks access to every repository before creating folders or changing environment variables."
+    Write-Host "Linux apt packages from install-ddev.sh are not installed by this Windows-native script."
+}
+
+function Get-FullPath {
+    param([Parameter(Mandatory)][string]$Value)
+    $expanded = [Environment]::ExpandEnvironmentVariables($Value)
+    return [IO.Path]::GetFullPath($expanded)
+}
+
+function Ensure-Directory {
+    param([Parameter(Mandatory)][string]$DirectoryPath)
+    try {
+        $null = [IO.Directory]::CreateDirectory($DirectoryPath)
+        return $true
+    }
+    catch {
+        Write-Host "Cannot create folder: $DirectoryPath. $($_.Exception.Message)" -ForegroundColor Red
+        return $false
     }
 }
 
-function DirCreateIfNotExists {
-    Param ([Parameter(Mandatory)] [String] $DirPath)
-    if (-not (Test-Path -LiteralPath $DirPath -PathType Container)) {
-        $null = New-Item -ItemType Directory -Path $DirPath
+function Test-GitRepositoryAccess {
+    param([Parameter(Mandatory)][string]$RepositoryUrl)
+
+    $output = & git ls-remote --exit-code $RepositoryUrl HEAD 2>&1
+    $status = $LASTEXITCODE
+    if ($status -eq 0) {
+        Write-Host "Accessible $RepositoryUrl" -ForegroundColor Green
+        return 0
     }
+
+    $message = ($output | Out-String).Trim()
+    if ($message -match '(?i)permission denied|authentication failed|access denied|could not resolve host|connection timed out|network is unreachable|host key verification failed') {
+        Write-Host "Inaccessible (network or credentials): $RepositoryUrl" -ForegroundColor Red
+        return 1
+    }
+    if ($message -match '(?i)repository not found|project not found|remote repository does not exist') {
+        if ($message -match '(?i)or you don.t have permission|no permission|not have permission') {
+            Write-Host "Not found or inaccessible; server does not distinguish the two: $RepositoryUrl" -ForegroundColor Yellow
+            return 2
+        }
+        Write-Host "Not found (may be hidden from this account): $RepositoryUrl" -ForegroundColor Red
+        return 1
+    }
+
+    Write-Host "Could not determine repository status for $RepositoryUrl" -ForegroundColor Yellow
+    Write-Host $message
+    return 2
 }
 
-# Clona un repository Git se la destinazione non contiene già una cartella .git.
-# Esempio:
-# Git-CloneIfNotExists "dest-folder" "git@github.com:user/repository.git"
-
-function GitCloneIfNotExists {
+function Ensure-GitRepository {
     param(
-        [Parameter(Mandatory, Position = 0)]
-        [string]$Destination,
-
-        [Parameter(Mandatory, Position = 1)]
-        [string]$GitUrl
+        [Parameter(Mandatory)][string]$Destination,
+        [Parameter(Mandatory)][string]$RepositoryUrl
     )
 
-    Write-Host "Check for " -NoNewline
-    Write-Host $Destination -ForegroundColor Yellow -NoNewline
-    Write-Host " repo " -NoNewline
-
-    $gitDirectory = Join-Path -Path $Destination -ChildPath ".git"
-
-    if (Test-Path -LiteralPath $gitDirectory -PathType Container) {
-        Write-Host "OK" -ForegroundColor Green
-        return
-    }
-
-    Write-Host
-    Write-Host "Cloning $GitUrl" -ForegroundColor Yellow
-
-    & git clone -- $GitUrl $Destination
-
+    $null = & git -C $Destination rev-parse --is-inside-work-tree 2>$null
     if ($LASTEXITCODE -eq 0) {
-        Write-Host "Cloned " -NoNewline
-        Write-Host "OK" -ForegroundColor Green
+        $remote = & git -C $Destination remote get-url origin 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "Repository has no origin remote: $Destination" -ForegroundColor Red
+            return $false
+        }
+        $actualRemote = ($remote | Out-String).Trim()
+        if ($actualRemote -cne $RepositoryUrl) {
+            Write-Host "Wrong origin in $Destination. Expected $RepositoryUrl; found $actualRemote" -ForegroundColor Red
+            return $false
+        }
+        $null = & git -C $Destination rev-parse --verify HEAD 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "Repository has no valid HEAD commit: $Destination" -ForegroundColor Red
+            return $false
+        }
+        Write-Host "OK (correct origin) $Destination" -ForegroundColor Green
+        return $true
     }
-    else {
-        Write-Host "ERROR $LASTEXITCODE" `
-            -ForegroundColor White `
-            -BackgroundColor Red
-    }
-}
 
-
-CheckExecutionPolicy
-
-#Check folders structure
-$CURR_DDEV_ROOT_PATH=$env:ENV_DDEV_ROOT_PATH
-if ($CURR_DDEV_ROOT_PATH -eq $null) {
-	## No DDEV_ROOT found
-	# set default
-    if ($null -eq $DDEV_ROOT_PATH) {
-		# No manual entered root path
-        Write-Host -f Green "Seems DDEV-TOOLS are not installed, use $DEFAULT_DDEV_ROOT_PATH as $ENV_DDEV_ROOT_PATH environment?" -NoNewline
-		$DDEV_ROOT_PATH=$DEFAULT_DDEV_ROOT_PATH
-	}
-    else {
-		# Manual entered root path
-		$DDEV_ROOT_PATH=Resolve-Path $DDEV_ROOT_PATH
-        Write-Host -f Green "Use $DDEV_ROOT_PATH as $ENV_DDEV_ROOT_PATH environment?" -NoNewline
-	}
-	Write-Host " (Y/n) " -NoNewline
-    $ret=Read-Host
-    if ($ret -eq 'N') {
-        Write-Host "Enter directory manually: " -NoNewline
-        $DDEV_ROOT_PATH = Read-Host
-        if (!(Test-Path $DDEV_ROOT_PATH)) {
-            Write-Host -f Green "$DDEV_ROOT_PATH does not exists create it (Y/n) ?" -NoNewline
-            $ret=Read-Host
-            if ($ret -eq 'N') {
-                exit
-            }
+    if (Test-Path -LiteralPath $Destination) {
+        $items = @(Get-ChildItem -LiteralPath $Destination -Force -ErrorAction SilentlyContinue)
+        if ($items.Count -gt 0) {
+            Write-Host "Destination exists but is not an empty directory or Git repository: $Destination" -ForegroundColor Red
+            return $false
         }
     }
-	DirCreateIfNotExists $DDEV_ROOT_PATH
+
+    Write-Host "Cloning $RepositoryUrl" -ForegroundColor Yellow
+    & git clone $RepositoryUrl $Destination | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Clone failed: $RepositoryUrl" -ForegroundColor Red
+        return $false
+    }
+
+    $remote = & git -C $Destination remote get-url origin 2>$null
+    $actualRemote = ($remote | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $actualRemote -cne $RepositoryUrl) {
+        Write-Host "Clone verification failed: $Destination" -ForegroundColor Red
+        return $false
+    }
+    $null = & git -C $Destination rev-parse --verify HEAD 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Clone has no valid HEAD commit: $Destination" -ForegroundColor Red
+        return $false
+    }
+    Write-Host "Cloned OK $Destination" -ForegroundColor Green
+    return $true
+}
+
+function Normalize-PathEntry {
+    param([string]$Entry)
+    $candidate = [Environment]::ExpandEnvironmentVariables($Entry.Trim().Trim('"'))
+    try {
+        return [IO.Path]::GetFullPath($candidate).TrimEnd('\')
+    }
+    catch {
+        return $candidate.TrimEnd('\')
+    }
+}
+
+if ($Help) {
+    Show-Usage
+    exit 0
+}
+
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    Write-Error "Git is required but was not found in PATH."
+    exit 1
+}
+
+$currentRoot = [Environment]::GetEnvironmentVariable('DDEV_ROOT', 'User')
+if ([string]::IsNullOrWhiteSpace($currentRoot)) {
+    $currentRoot = $env:DDEV_ROOT
+}
+
+if (-not [string]::IsNullOrWhiteSpace($Path)) {
+    try {
+        $DdevRootPath = Get-FullPath -Value $Path
+    }
+    catch {
+        Write-Error "Invalid install path '$Path': $($_.Exception.Message)"
+        exit 2
+    }
+    if (-not [string]::IsNullOrWhiteSpace($currentRoot)) {
+        try { $normalizedCurrentRoot = Get-FullPath -Value $currentRoot } catch { $normalizedCurrentRoot = $currentRoot }
+        if ($normalizedCurrentRoot -ine $DdevRootPath) {
+            $answer = Read-Host "DDEV_ROOT is currently '$normalizedCurrentRoot'. Use '$DdevRootPath' instead? [Y/n]"
+            if ($answer -match '^(?i:n)$') { exit 1 }
+        }
+    }
+}
+elseif (-not [string]::IsNullOrWhiteSpace($currentRoot)) {
+    try { $DdevRootPath = Get-FullPath -Value $currentRoot }
+    catch {
+        Write-Error "Invalid DDEV_ROOT '$currentRoot': $($_.Exception.Message)"
+        exit 2
+    }
 }
 else {
-    # DDEV_ROOT found
-	Write-Host -f Green "DDEV_ROOT_PATH=$DDEV_ROOT_PATH"
-	Write-Host -f Green "CURR_DDEV_ROOT_PATH=$CURR_DDEV_ROOT_PATH"
-    if ($null -eq $DDEV_ROOT_PATH) {
-		# Manual entered root path
-		$DDEV_ROOT_PATH=Resolve-Path $DDEV_ROOT_PATH
-		if ($DDEV_ROOT_PATH -ne $CURR_DDEV_ROOT_PATH) {
-			# Different from now
-			Write-Host -f Green -e -n "Current $ENV_DDEV_ROOT_PATH env is $CURR_DDEV_ROOT_PATH, you entered $DDEV_ROOT_PATH "
-			Write-Host -f Green -n "use it as new $ENV_DDEV_ROOT_PATH environment."
-			Write-Host "(Y/n)"
-            $ret=Read-Host
-            if ($ret -eq 'N') {
-                exit
-            }
-            DirCreateIfNotExists $DDEV_ROOT_PATH
-			$CURR_DDEV_ROOT_PATH=$DDEV_ROOT_PATH
-		}
+    $answer = Read-Host "Use '$DefaultDdevRootPath' as DDEV_ROOT? [Y/n]"
+    if ($answer -match '^(?i:n)$') {
+        $enteredPath = Read-Host 'Install path'
+        if ([string]::IsNullOrWhiteSpace($enteredPath)) { exit 1 }
+        try { $DdevRootPath = Get-FullPath -Value $enteredPath }
+        catch {
+            Write-Error "Invalid install path '$enteredPath': $($_.Exception.Message)"
+            exit 2
+        }
     }
-	else {
-		$DDEV_ROOT_PATH=$CURR_DDEV_ROOT_PATH
-	}
-}
-Write-Host -f Green "DDEV_ROOT_PATH=$DDEV_ROOT_PATH"
-Write-Host -f Green "CURR_DDEV_ROOT_PATH=$CURR_DDEV_ROOT_PATH"
-
-if ($null -eq $DDEV_ROOT_PATH) {
-    Write-Host "Something was wrong, folder <$DDEV_ROOT_PATH> does not exist. Try to use -p option to set new path.\e[0m"
-    exit 2
+    else {
+        $DdevRootPath = Get-FullPath -Value $DefaultDdevRootPath
+    }
 }
 
-#Set-Location $DDEV_ROOT_PATH
-Write-Host "DDEV_ROOT is $DDEV_ROOT_PATH"
+$DdevToolsPath = Join-Path -Path $DdevRootPath -ChildPath 'dev-tools'
+$repositories = @(
+    @{ Destination = $DdevToolsPath; Url = $RepoDevTools },
+    @{ Destination = (Join-Path $DdevRootPath 'cpp/lib/dpplib'); Url = $RepoDpplib },
+    @{ Destination = (Join-Path $DdevRootPath 'cpp/lib/dwebsocket'); Url = $RepoDwebsocket },
+    @{ Destination = (Join-Path $DdevRootPath 'cpp/lib/Qt-Advanced-Docking-System'); Url = $RepoQtAds },
+    @{ Destination = (Join-Path $DdevRootPath 'cpp/lib-mcu/dpplibmcu'); Url = $RepoDpplibMcu },
+    @{ Destination = (Join-Path $DdevRootPath 'cpp/lib-mcu/raywui'); Url = $RepoRaywui }
+)
 
-$DDEV_TOOLS_PATH=Join-Path $DDEV_ROOT_PATH dev-tools
+Write-Host 'Checking access to required repositories...'
+$repositoryCheckFailed = $false
+$repositoryCheckUnknown = $false
+foreach ($repository in $repositories) {
+    $status = Test-GitRepositoryAccess -RepositoryUrl $repository.Url
+    if ($status -eq 1) { $repositoryCheckFailed = $true }
+    elseif ($status -eq 2) { $repositoryCheckUnknown = $true }
+}
+if ($repositoryCheckFailed -or $repositoryCheckUnknown) {
+    Write-Error 'Repository check failed or was ambiguous. No folders, clones, or environment variables were changed.'
+    exit 1
+}
 
-## Create folder structure
-Write-Host "Create folder structure..."
-# cpp
-DirCreateIfNotExists "$DDEV_ROOT_PATH/cpp"
+$directories = @(
+    (Join-Path $DdevRootPath 'cpp'),
+    (Join-Path $DdevRootPath 'cpp/lib'),
+    (Join-Path $DdevRootPath 'cpp/src'),
+    (Join-Path $DdevRootPath 'cpp/lib-mcu'),
+    (Join-Path $DdevRootPath 'cpp/src-mcu')
+)
+foreach ($directory in $directories) {
+    if (-not (Ensure-Directory -DirectoryPath $directory)) { exit 1 }
+}
 
-# cpp/helpers_cmake
-DirCreateIfNotExists "$DDEV_ROOT_PATH/cpp/helpers_cmake"
+foreach ($repository in $repositories) {
+    if (-not (Ensure-GitRepository -Destination $repository.Destination -RepositoryUrl $repository.Url)) { exit 1 }
+}
 
-# cpp/lib
-DirCreateIfNotExists "$DDEV_ROOT_PATH/cpp/lib"
+$ddevGsoapTemplates = Join-Path $DdevToolsPath 'gsoap/templates'
+$userVariables = [ordered]@{
+    DDEV_ROOT = $DdevRootPath
+    DDEV_TOOLS = $DdevToolsPath
+    DDEV_GSOAP_TEMPLATES = $ddevGsoapTemplates
+}
+foreach ($name in $userVariables.Keys) {
+    [Environment]::SetEnvironmentVariable($name, $userVariables[$name], 'User')
+    Set-Item -Path "Env:$name" -Value $userVariables[$name]
+}
 
-# cpp/src
-DirCreateIfNotExists "$DDEV_ROOT_PATH/cpp/src"
+$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+$pathEntries = @()
+if (-not [string]::IsNullOrWhiteSpace($userPath)) {
+    $pathEntries = @($userPath -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+}
+$normalizedToolsPath = Normalize-PathEntry -Entry $DdevToolsPath
+$toolsPathPresent = $false
+foreach ($entry in $pathEntries) {
+    if ((Normalize-PathEntry -Entry $entry) -ieq $normalizedToolsPath) {
+        $toolsPathPresent = $true
+        break
+    }
+}
+if (-not $toolsPathPresent) {
+    $pathEntries = @($DdevToolsPath) + $pathEntries
+    [Environment]::SetEnvironmentVariable('Path', ($pathEntries -join ';'), 'User')
+}
+if (-not (($env:Path -split ';' | ForEach-Object { Normalize-PathEntry -Entry $_ }) -contains $normalizedToolsPath)) {
+    $env:Path = "$DdevToolsPath;$env:Path"
+}
 
-# cpp/lib-mcu
-DirCreateIfNotExists "$DDEV_ROOT_PATH/cpp/lib-mcu"
-
-# cpp/src-mcu
-DirCreateIfNotExists "$DDEV_ROOT_PATH/cpp/src-mcu"
-
-## Clone repositories
-Write-Host "Clone repositories..."
-
-# Clone dev-tools
-GitCloneIfNotExists $DDEV_TOOLS_PATH https://github.com/durydevelop/dev-tools.git
-
-# Clone helpers_cmake
-GitCloneIfNotExists "$DDEV_ROOT_PATH/cpp/helpers_cmake" https://github.com/durydevelop/helpers_cmake.git
-
-## cpp/lib
-# Clone dpplib
-GitCloneIfNotExists "$DDEV_ROOT_PATH/cpp/lib/dpplib" https://github.com/durydevelop/dpplib.git
-# Clone dwebsocket
-GitCloneIfNotExists "$DDEV_ROOT_PATH/cpp/lib/dwebsocket" https://github.com/durydevelop/dwebsocket.git
-# Clone Qt Advanced Docking
-GitCloneIfNotExists "$DDEV_ROOT_PATH/cpp/lib/Qt-Advanced-Docking-System" https://github.com/githubuser0xFFFF/Qt-Advanced-Docking-System.git
-
-## cpp/lib-mcu
-# Clone dpplibmcu
-GitCloneIfNotExists "$DDEV_ROOT_PATH/cpp/lib-mcu/dpplibmcu" https://github.com/durydevelop/dpplibmcu.git
-# Clone raywui
-GitCloneIfNotExists "$DDEV_ROOT_PATH/cpp/lib-mcu/raywui" https://github.com/durydevelop/raywui.git
-
-# Update environments
-echo "Update environments..."
-
-# Create ddev-env
-dir_create_if_not_exists $HOME/.ddev
-echo "
-export PATH=$DDEV_TOOLS_PATH:\$PATH 
-export $ENV_DDEV_ROOT_PATH=$DDEV_ROOT_PATH
-export $ENV_DDEV_TOOLS_PATH=$DDEV_TOOLS_PATH
-export $ENV_DDEV_GSOAP_TEMPLATES=$DDEV_TOOLS_PATH/gsoap/templates
-" > $HOME/.ddev/ddev-env
+Write-Host "DDEV_ROOT=$DdevRootPath"
+Write-Host "DDEV_TOOLS=$DdevToolsPath"
+Write-Host "DDEV_GSOAP_TEMPLATES=$ddevGsoapTemplates"
+Write-Host 'User environment variables and PATH are configured. Open a new terminal to inherit persistent changes.'
+Write-Host 'Linux development packages from the Bash installer still need to be installed in the target Linux environment.'

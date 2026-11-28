@@ -35,21 +35,42 @@ echo_error() { echo -e "${BOLD}${WHITE}${BG_RED}$1${NC}"; }
 # Write text line in a file: if does not exist, add it
 # $1    ->  filename
 # $2    ->  string to add as line
+# Returns 0 when the line exists or was added, 1 on failure.
 function write_line_in_file_if_not_exists() {
-    if [[ -f $1 ]]; then
-        ret=$(grep -xF "$2" $1 || echo "$2" >> $1)
-    else
-        echo -e "\e[31m $1 NOT FOUND\e[0m"
+    local file="${1:-}"
+    local line="${2:-}"
+    if [[ -z "$file" ]]; then
+        echo "write_line_in_file_if_not_exists: filename required" >&2
+        return 1
     fi
+    if [[ ! -f "$file" ]]; then
+        mkdir -p -- "$(dirname -- "$file")" || return 1
+        touch -- "$file" || return 1
+    fi
+    if grep -Fqx -- "$line" "$file"; then
+        return 0
+    fi
+    if [[ -s "$file" ]] && [[ $(tail -c 1 -- "$file" | wc -l) -eq 0 ]]; then
+        printf '\n' >> "$file" || return 1
+    fi
+    printf '%s\n' "$line" >> "$file"
 }
 
 # Check access to a repository before installing packages.
 # $1	->	git repo to check
 # Returns 0 when accessible, 1 when inaccessible/not found, 2 when status is ambiguous.
 function git_check_repo() {
-	local repo="$1"
+	local repo="${1:-}"
 	local check_output
 	local check_status
+	if [[ -z "$repo" ]]; then
+		echo "git_check_repo: repository URL required" >&2
+		return 2
+	fi
+	if ! command -v git >/dev/null 2>&1; then
+		echo "git_check_repo: git is not installed" >&2
+		return 1
+	fi
 
 	check_output=$(git ls-remote --exit-code "$repo" HEAD 2>&1)
 	check_status=$?
@@ -75,36 +96,76 @@ function git_check_repo() {
 
 # Clone a git repo using $1 as dest folder and $2 as git url
 function git_clone_if_not_exists() {
-    echo -n -e "Check for \e[33m$1\e[0m repo "
-    if [[ ! -d "$1/.git" ]]; then
-        echo ""
-        echo -e "\e[33mCloning $2\e[0m"
-        git clone $2 $1
-        ret=$?
-        if [[ $ret -eq 0 ]]; then
-            echo -e "Cloned \e[32mOK\e[0m"
-        else
-            echo -e "\e[1;41mERROR $ret\e[0m"
-            error_msg="Cloning $2 failed.\nMay be you don't have a ssh public key, try to generate it with command 'ssh-keygen -t rsa -b4096 -C \"your@mail.it\"' or try to use -https option".
-        fi
-    else
-        echo -e "\e[32mOK\e[0m"
+    local destination="${1:-}"
+    local repo="${2:-}"
+    local current_remote
+    if [[ -z "$destination" || -z "$repo" ]]; then
+        echo "git_clone_if_not_exists: destination and repository URL required" >&2
+        return 1
     fi
+    echo -n -e "Check for \e[33m$destination\e[0m repo "
+    if git -C "$destination" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        current_remote=$(git -C "$destination" remote get-url origin 2>/dev/null) || {
+            echo -e "\e[1;41mRepository has no origin remote\e[0m"
+            return 1
+        }
+        if ! git -C "$destination" rev-parse --verify HEAD >/dev/null 2>&1; then
+            echo -e "\e[1;41mRepository has no valid HEAD commit\e[0m"
+            return 1
+        fi
+        if [[ "$current_remote" != "$repo" ]]; then
+            echo -e "\e[1;41mWrong origin: $current_remote (expected $repo)\e[0m"
+            return 1
+        fi
+        echo -e "\e[32mOK\e[0m"
+        return 0
+    fi
+    if [[ -e "$destination" && ! -d "$destination" ]]; then
+        echo -e "\e[1;41mDestination exists and is not a directory\e[0m"
+        return 1
+    fi
+    mkdir -p -- "$(dirname -- "$destination")" || return 1
+    if [[ -d "$destination" ]] && [[ -n "$(find "$destination" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
+        echo -e "\e[1;41mDestination exists but is not an empty directory or Git repository\e[0m"
+        return 1
+    fi
+    echo ""
+    echo -e "\e[33mCloning $repo\e[0m"
+    if ! git clone "$repo" "$destination"; then
+        echo -e "\e[1;41mClone failed\e[0m" >&2
+        return 1
+    fi
+    current_remote=$(git -C "$destination" remote get-url origin 2>/dev/null) || return 1
+    if ! git -C "$destination" rev-parse --verify HEAD >/dev/null 2>&1; then
+        echo -e "\e[1;41mClone completed without a valid HEAD commit\e[0m" >&2
+        return 1
+    fi
+    if [[ "$current_remote" != "$repo" ]]; then
+        echo -e "\e[1;41mCloned repository has an unexpected origin\e[0m" >&2
+        return 1
+    fi
+    echo -e "Cloned \e[32mOK\e[0m"
+    return 0
 }
 
 # Create $1 folder if does not exists
 function dir_create_if_not_exists() {
-    echo -n -e "Checking for \e[33m$1\e[0m folder "
-    if [[ ! -d "$1" ]]; then
-        mkdir -p $1
-        if [[ ! -d "$1" ]]; then
-            echo -e "\e[31mCan not create...stopping\e[0m"
-            exit
-        fi
-        echo -e "\e[32mCREATED\e[0m"
-    else
-        echo -e "\e[32mOK\e[0m"
+    local directory="${1:-}"
+    if [[ -z "$directory" ]]; then
+        echo "dir_create_if_not_exists: directory required" >&2
+        return 1
     fi
+    echo -n -e "Checking for \e[33m$directory\e[0m folder "
+    if [[ -d "$directory" ]]; then
+        echo -e "\e[32mOK\e[0m"
+        return 0
+    fi
+    if mkdir -p -- "$directory"; then
+        echo -e "\e[32mCREATED\e[0m"
+        return 0
+    fi
+    echo -e "\e[31mCannot create folder\e[0m" >&2
+    return 1
 }
 
 # Add a permanent share to fstab
@@ -206,14 +267,10 @@ function test_share() {
 
 # Install pkg if does not exists
 # $1	     ->  pkg name (e.g. smb)
-# [$2]	     ->  command used to check pkg (e.g. smbpasswd)
+# [$2]	     ->  command name used to check pkg (e.g. smbpasswd)
 # [--no-ask] -> install without asking; may be placed anywhere
-# return 1 on success otherwise 0
-# How to check return value:
-#if [[ $() == 0 ]]; then
-#	echo ""
-#	echo -e -n "\e[1;41m$1 install failed\e[0m"
-#fi
+# return 0 on success (or already installed), 1 on failure or declined install
+# Usage: install_if_not_exists package [command] [--no-ask]
 function install_if_not_exists() {
 	local NO_ASK=0
 	local arg
@@ -230,51 +287,36 @@ function install_if_not_exists() {
 	local CMD="${ARGS[1]:-}"
 	if [[ -z "$PKG" ]]; then
 		echo "install_if_not_exists: package name required" >&2
-		return 2
-	fi
-
-	local MISSING=0
-	if [[ -z "$CMD" ]]; then
-		# 2nd argument not found use dpkg
-		# search for "$PKG " or "$PKG:" (for lib like libboost-dev:amd64)
-		#RET=$(dpkg -l | grep "$1 \|$1:")
-		RET=$(dpkg -s "$PKG")
-		#echo "RET=$RET"
-		if [[ -z $RET ]];then
-		# pkg not found
-		MISSING=1
-	    fi
-	else
-	    if ! command -v "$CMD" &> /dev/null; then
-		# command not found
-		MISSING=1
-	    fi
-	fi
-	
-	if [[ $MISSING == 1 ]]; then
-		if [[ $NO_ASK == 0 ]]; then
-			echo ""
-			echo -e -n "\e[33m$PKG is not installed, install it? \e[0m"
-			read -p "(Y/n) " -n 1 -r
-			echo
-			if [[ $REPLY =~ ^[Nn]$ ]]; then
-				return 1
-			fi
-		fi
-		sudo apt-get install -y "$PKG";
-		if [ $? -eq 0 ]; then
-			echo -e "\e[32m$PKG install done\e[0m"
-		else
-			return 0
-		fi
-
-		sudo apt-get install -y -f
-		if [ ! $? -eq 0 ]; then
-			echo -e "\e[1;41mMissed dependency install failed\e[0m"
-			return 0
-		fi
 		return 1
 	fi
+
+	if [[ -n "$CMD" ]]; then
+		if command -v "$CMD" >/dev/null 2>&1; then return 0; fi
+	elif [[ $(dpkg-query -W -f='${db:Status-Status}' "$PKG" 2>/dev/null) == "installed" ]]; then
+		return 0
+	fi
+
+	if [[ $NO_ASK -eq 0 ]]; then
+		echo ""
+		echo -e -n "\e[33m$PKG is not installed, install it? \e[0m"
+		read -p "(Y/n) " -n 1 -r || REPLY=""
+		echo
+		if [[ $REPLY =~ ^[Nn]$ ]]; then return 1; fi
+	fi
+
+	if [[ $EUID -eq 0 ]]; then
+		if ! apt-get install -y -- "$PKG"; then
+			echo -e "\e[1;41m$PKG install failed\e[0m" >&2
+			return 1
+		fi
+	else
+		if ! sudo apt-get install -y -- "$PKG"; then
+			echo -e "\e[1;41m$PKG install failed\e[0m" >&2
+			return 1
+		fi
+	fi
+	echo -e "\e[32m$PKG install done\e[0m"
+	return 0
 }
 
 # Replace pattern in file
