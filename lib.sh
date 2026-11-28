@@ -175,8 +175,9 @@ function test_share() {
 }
 
 # Install pkg if does not exists
-# $1	->  pkg name (e.g. smb)
-# [$2]	->  command used to check pkg (e.g. smbpasswd)
+# $1	     ->  pkg name (e.g. smb)
+# [$2]	     ->  command used to check pkg (e.g. smbpasswd)
+# [--no-ask] -> install without asking; may be placed anywhere
 # return 1 on success otherwise 0
 # How to check return value:
 #if [[ $() == 0 ]]; then
@@ -184,8 +185,24 @@ function test_share() {
 #	echo -e -n "\e[1;41m$1 install failed\e[0m"
 #fi
 function install_if_not_exists() {
-	local PKG="$1"
-    	local CMD="${2:-}"
+	local NO_ASK=0
+	local arg
+	local -a ARGS=()
+	for arg in "$@"; do
+		if [[ "$arg" == "--no-ask" ]]; then
+			NO_ASK=1
+		else
+			ARGS+=("$arg")
+		fi
+	done
+
+	local PKG="${ARGS[0]:-}"
+	local CMD="${ARGS[1]:-}"
+	if [[ -z "$PKG" ]]; then
+		echo "install_if_not_exists: package name required" >&2
+		return 2
+	fi
+
 	local MISSING=0
 	if [[ -z "$CMD" ]]; then
 		# 2nd argument not found use dpkg
@@ -205,16 +222,18 @@ function install_if_not_exists() {
 	fi
 	
 	if [[ $MISSING == 1 ]]; then
-		echo ""
-		echo -e -n "\e[33m$1 is not installed, install it? \e[0m"
-		read -p "(Y/n) " -n 1 -r
-		echo
-		if [[ $REPLY =~ ^[Nn]$ ]]; then
-			return 1
+		if [[ $NO_ASK == 0 ]]; then
+			echo ""
+			echo -e -n "\e[33m$PKG is not installed, install it? \e[0m"
+			read -p "(Y/n) " -n 1 -r
+			echo
+			if [[ $REPLY =~ ^[Nn]$ ]]; then
+				return 1
+			fi
 		fi
-		sudo apt-get install -y $PKG;
+		sudo apt-get install -y "$PKG";
 		if [ $? -eq 0 ]; then
-			echo -e "\e[32m$1 install done\e[0m"
+			echo -e "\e[32m$PKG install done\e[0m"
 		else
 			return 0
 		fi
