@@ -3,15 +3,15 @@
 
 Version=1.0.1
 ## Use lib.sh as functions library
-# Full path of the current script
-THIS=`readlink -f "${BASH_SOURCE[0]}" 2>/dev/null||echo $0`
 # The directory where current script resides
-DIR=`dirname "${THIS}"`
+CURR_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # Include script library ('Dot' means 'source', i.e. 'include':)
-echo "Using $DIR/lib.sh"
-source "$DIR/lib.sh"
+echo "Using $CURR_DIR/lib.sh"
+source "$CURR_DIR/lib.sh"
 
 #################################### entry-point ####################################
+echo "-- $(basename "$0") Ver. $Version --"
+
 EMSDK_ROOT=$DDEV_ROOT/cpp/lib/emsdk
 
 dir_create_if_not_exists $DDEV_ROOT/cpp/src-mcu/rpi/goldlake

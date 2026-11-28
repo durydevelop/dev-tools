@@ -1,14 +1,14 @@
 #!/bin/bash
 
 # ============================================================
-# Raspberry Pi / Debian 13 Trixie
+# Debian 13 Trixie
 # Gestione hostname con NetworkManager
 #
 # Uso:
 #   sudo ./set-hostname.sh nuovo-hostname
 #   sudo ./set-hostname.sh -v
 # ============================================================
-
+Version=1.0.0
 
 # ------------------------------------------------------------
 # Funzione di verifica
@@ -143,17 +143,16 @@ check_hostname()
 }
 
 
-# ------------------------------------------------------------
-# Controllo permessi
-# ------------------------------------------------------------
+#################################### entry-point ####################################
 
 if [[ $EUID -ne 0 ]]; then
-    echo "ERRORE: eseguire come root:"
+    echo -e "\e[41mDevi sudare se vuoi usare questo script...\e[0m"
     echo "  sudo $0 nuovo-hostname"
     echo "  sudo $0 -v"
     exit 1
 fi
 
+echo "-- $(basename "$0") Ver. $Version --"
 
 # ------------------------------------------------------------
 # Modalità verifica
