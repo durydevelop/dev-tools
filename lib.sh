@@ -71,25 +71,26 @@ function git_check_repo() {
 		echo "git_check_repo: git is not installed" >&2
 		return 1
 	fi
-
+	
+	echo -n -e "Check access for \e[33m$1\e[0m repo "
 	check_output=$(git ls-remote --exit-code "$repo" HEAD 2>&1)
 	check_status=$?
 	if [[ $check_status -eq 0 ]]; then
-		echo -e "\e[32mAccessible\e[0m $repo"
+		echo -e "\e[32mOK\e[0m"
 		return 0
 	elif [[ "$check_output" =~ [Pp]ermission\ denied|[Aa]uthentication\ failed|[Aa]ccess\ denied|[Cc]ould\ not\ resolve\ host|[Cc]onnection\ timed\ out|[Nn]etwork\ is\ unreachable|[Hh]ost\ key\ verification\ failed ]]; then
-		echo -e "\e[31mExists or may exist, but inaccessible (network or credentials)\e[0m $repo" >&2
+		echo -e "\e[31mExists or may exist, but inaccessible (network or credentials)\e[0m" >&2
 		return 1
 	elif [[ "$check_output" =~ [Rr]epository\ not\ found|[Pp]roject\ not\ found|[Rr]emote\ repository\ does\ not\ exist ]]; then
 		if [[ "$check_output" =~ [Oo]r\ you\ don.t\ have\ permission|[Nn]o\ permission|[Nn]ot\ have\ permission ]]; then
-			echo -e "\e[33mNot found or inaccessible; server does not distinguish the two\e[0m $repo" >&2
+			echo -e "\e[33mNot found or inaccessible; server does not distinguish the two\e[0m" >&2
 			return 2
 		else
-			echo -e "\e[31mRepository does not exist (or is hidden from this account)\e[0m $repo" >&2
+			echo -e "\e[31mRepository does not exist (or is hidden from this account)\e[0m" >&2
 			return 1
 		fi
 	else
-		echo -e "\e[33mCould not determine repository status: $check_output\e[0m $repo" >&2
+		echo -e "\e[33mCould not determine repository status: $check_output\e[0m" >&2
 		return 2
 	fi
 }
@@ -103,7 +104,7 @@ function git_clone_if_not_exists() {
         echo "git_clone_if_not_exists: destination and repository URL required" >&2
         return 1
     fi
-    echo -n -e "Check for \e[33m$destination\e[0m repo "
+    echo -n -e "Check for \e[33m$destination\e[0m repo folder"
     if git -C "$destination" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         current_remote=$(git -C "$destination" remote get-url origin 2>/dev/null) || {
             echo -e "\e[1;41mRepository has no origin remote\e[0m"
@@ -155,7 +156,7 @@ function dir_create_if_not_exists() {
         echo "dir_create_if_not_exists: directory required" >&2
         return 1
     fi
-    echo -n -e "Checking for \e[33m$directory\e[0m folder "
+    echo -n -e "Check for \e[33m$directory\e[0m folder "
     if [[ -d "$directory" ]]; then
         echo -e "\e[32mOK\e[0m"
         return 0
@@ -314,6 +315,28 @@ function install_if_not_exists() {
 			echo -e "\e[1;41m$PKG install failed\e[0m" >&2
 			return 1
 		fi
+	fi
+
+	if [[ $EUID -eq 0 ]]; then
+		if ! apt-get install -y -f; then
+			echo -e "\e[1;41mDependency repair failed after installing $PKG\e[0m" >&2
+			return 1
+		fi
+	else
+		if ! sudo apt-get install -y -f; then
+			echo -e "\e[1;41mDependency repair failed after installing $PKG\e[0m" >&2
+			return 1
+		fi
+	fi
+
+	if [[ -n "$CMD" ]]; then
+		if ! command -v "$CMD" >/dev/null 2>&1; then
+			echo "Command $CMD is still unavailable after installing $PKG" >&2
+			return 1
+		fi
+	elif [[ $(dpkg-query -W -f='${db:Status-Status}' "$PKG" 2>/dev/null) != "installed" ]]; then
+		echo "Package $PKG is still not installed" >&2
+		return 1
 	fi
 	echo -e "\e[32m$PKG install done\e[0m"
 	return 0

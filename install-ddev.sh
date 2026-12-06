@@ -441,12 +441,13 @@ else
 fi
 
 # Update .shell file
+if [[ -f "$HOME/.zshrc" ]]; then
+	echo "Update .zshrc"
+	write_line_in_file_if_not_exists "$HOME/.zshrc" '. "$HOME/.ddev/ddev-env"'
+if
 if [[ -f "$HOME/.bashrc" ]]; then
 	echo "Update .bashrc"
 	write_line_in_file_if_not_exists "$HOME/.bashrc" '. "$HOME/.ddev/ddev-env"'
-elif [[ -f "$HOME/.zshrc" ]]; then
-	echo "Update .zshrc"
-	write_line_in_file_if_not_exists "$HOME/.zshrc" '. "$HOME/.ddev/ddev-env"'
 else
 	echo "Update .profile"
 	write_line_in_file_if_not_exists "$HOME/.profile" '. "$HOME/.ddev/ddev-env"'
