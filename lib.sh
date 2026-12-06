@@ -316,6 +316,28 @@ function install_if_not_exists() {
 			return 1
 		fi
 	fi
+
+	if [[ $EUID -eq 0 ]]; then
+		if ! apt-get install -y -f; then
+			echo -e "\e[1;41mDependency repair failed after installing $PKG\e[0m" >&2
+			return 1
+		fi
+	else
+		if ! sudo apt-get install -y -f; then
+			echo -e "\e[1;41mDependency repair failed after installing $PKG\e[0m" >&2
+			return 1
+		fi
+	fi
+
+	if [[ -n "$CMD" ]]; then
+		if ! command -v "$CMD" >/dev/null 2>&1; then
+			echo "Command $CMD is still unavailable after installing $PKG" >&2
+			return 1
+		fi
+	elif [[ $(dpkg-query -W -f='${db:Status-Status}' "$PKG" 2>/dev/null) != "installed" ]]; then
+		echo "Package $PKG is still not installed" >&2
+		return 1
+	fi
 	echo -e "\e[32m$PKG install done\e[0m"
 	return 0
 }
