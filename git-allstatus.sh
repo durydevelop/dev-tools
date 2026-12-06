@@ -1,337 +1,192 @@
-#! /bin/bash
-# TODO:
-#       _Se -y e need-... ricontrollare
-#       _Opzione -x multiple
+#!/usr/bin/env bash
+# Scan Git repositories and optionally synchronize their current branches.
+Version=2.0.0
 
-Version=1.0.5
+usage() {
+    cat <<EOF
+Automate Git status checks in repositories under a folder.
 
-# Include script library ('Dot' means 'source', i.e. 'include':)
-#. "$DIR/lib.sh"
+Usage: $0 [-p PATH] [-r] [-y] [-v] [-n|--nigthly] [-x FOLDER]... [-h]
 
-print-usage() {
-    echo "Automate some git operations on all repositories in current folder."
-    echo "It execute fetch and stauts and, if needed, ask you for commit, push, pull."
-    echo "Without options, only first level of folders are scanned. Use -r option to recurse in sub-folders."
-    echo
-    echo "Usage: $0 [-p <path>] [-r] [-c] [-h] [-y] [-s] [-x <folder name>]"
-    echo "Options:"
-    echo -e "-h, --help\t\tPrint this help."
-    echo -e "-p, --path <path>\tStart from <path> folder."
-    echo -e "-r, --recurse\t\tLook in subdirectories."
-    echo -e "-c, --commit-nightly\tForce a nightly commit (if needed)."
-    echo -e "\t\t\tThis push a commit on a branch called \"master-nightly\"."
-    echo -e "\t\t\tif the branch does not exist, will be created."
-    echo -e "\t\t\tN.B. Current branch remains the same."
-    echo -e "-x, --exclude <folder name> \tExclude <folder name> folder from git check."
-    echo -e "\t\t\tOnly on repositories that are \"not up to date\"."
-    echo -e "\t\t\tBranch \"master-nightly\"will be created if missing."
-    echo -e "-y, --yes-to-all\tYes to all: don't ask for confermation."
-    echo -e "-s, --sync-cmake-helper\tSync cmake helper scripts in /cmake folder before commit."
-    echo -e "-v, --verbose\t\tVerbose output only."
+Options:
+  -h, --help          Show this help.
+  -p, --path PATH     Start from PATH (default: current folder).
+  -r, --recurse       Scan nested folders recursively.
+  -y, --yes    Run safe actions without asking.
+  -v, --verbose       List needed actions only; never change anything.
+  -n, --nigthly       Commit local changes on branch nigthly, based on origin/nigthly.
+  -x, --exclude NAME  Skip folder NAME during scanning; may be repeated.
+EOF
 }
 
-commit-nightly() {
-    git add .
-    git commit -am"Nightly Commit"
-    
-    current_branch=$(git rev-parse --abbrev-ref HEAD)
-    
-    #Test if master-nightly exists
-    if [[ $(git branch | grep "master-nightly") == "" ]]; then
-        # does't exists, create it
-        echo -e "$f \e[31mmaster-nightly non esiste\e[0m"
-        echo -e "$f: \e[33mCreazione...\e[0m"
-        if [[ $(git checkout -b master-nightly) == "" ]]; then
-            echo -e "$f \e[31mmaster-nightly non è stato creato\e[0m"
-            exit
-        fi
-        echo -e "$f: \e[32m...creato\e[0m"
-        # return to current
-        git checkout current_branch
-    fi
-    
-    # push on nigthy branch
-    git push origin master-nightly
-}
+fail() { printf 'Errore: %s\n' "$*" >&2; exit 2; }
 
-status() {
-    msg=""
-    curr_dir="$1/"
-    git_file="$1/.git"
-    if [[ ! -e "$git_file" ]]; then
-        # no .git
-        return;
-    fi
-    echo -n "Found repo in $curr_dir -> "
-    ((repo_count++))
-    cd $curr_dir
-    if [[ -d cmake ]]; then
-        if [[ $UPDATE_CMAKE_HELPER == true ]]; then
-            if [[ -d "$DDEV_ROOT/cpp/helpers_cmake" ]]; then
-                echo -e "\e[33mUpdate cmake helpers\e[0m"
-                res=$(rsync -q $DDEV_ROOT/cpp/helpers_cmake/* ./cmake 2>&1 1>/dev/null)
-                if [[ $res == "" ]] ; then
-                    echo -e "\e[32mDone\e[0m"
-                else
-                    echo -e "\e[31mCannot update: $res\e[0m"
-                fi
-            fi
-        fi
-    fi
-    fetch=$(LC_ALL=C git fetch) # 2>&1 >/dev/null)
-    #echo fetch=$fetch
-    status=$(LC_ALL=C git status) # 2>&1 >/dev/null)
-    #echo status=$status
-    if [[ $status == "" ]]; then
-        status=$(git status)
-    fi
-    
-    res=$(echo $status | grep "have diverged")
-    if [[ $res != "" ]] ; then
-        #Need merge
-        echo -e "\e[33mMerge da eseguire\e[0m"
-        return
-    fi
-    
-    res=$(echo $status | grep "not a git repository")
-    if [[ $res != "" ]] ; then
-        #Not a git repository
-        echo -e "\e[31mNon git\e[0m"
-        echo return
-        return
-    fi
-    
-    res=$(echo $status | grep "Untracked files")
-    if [[ $res != "" ]] ; then
-        #Untracked files
-        msg="\e[33mNuovi files da aggiungere\e[0m"
-        pending_commit=true
-    fi
-    
-    ## Cumulative answers
-    res=$(echo $status | grep "Changes not staged")
-    if [[ $res != "" ]] ; then
-        #Changes not staged for commit
-        if [[ $msg != "" ]] ; then
-            msg="$msg + "
-        fi
-        msg="$msg \e[33mCommit da eseguire\e[0m"
-        pending_commit=true
-    fi
-    
-    res=$(echo $status | grep "Your branch is behind")
-    if [[ $res != "" ]] ; then
-        #Need pull
-        if [[ $msg != "" ]] ; then
-            msg="$msg + "
-        fi
-        msg="$msg \e[33mPull da eseguire\e[0m"
-        pending_pull=true
-    fi
-    
-    res=$(echo $status | grep "Your branch is ahead")
-    if [[ $res != "" ]] ; then
-        #Need push
-        if [[ $msg != "" ]] ; then
-            msg="$msg + "
-        fi
-        msg="$msg \e[33mPush da eseguire\e[0m"
-        pending_push=true
-    fi
-    
-    if [[ $msg == "" ]]; then
-        res=$(echo $status | grep "nothing to commit")
-        if [[ $res != "" ]] ; then
-            #Nothing to commit
-            echo -e "\e[32mAggiornato\e[0m"
-            return
-        fi
-    else
-        ## Show answers
-        echo -e $msg
-        
-        ## Actions
-        if [[ $pending_commit ]]; then
-            if [[ $FORCE_NIGHTLY_COMMIT == true ]]; then
-                echo -e "\e[33mEseguo nightly commit\e[0m"
-                commit-nightly
-                return
-            fi
-    
-            if [[ $ONLY_VERBOSE == true ]]; then
-                return
-            fi
-            
-            if [[ $ASK_TO_EXECUTE == true ]]; then
-                echo -n -e "\e[32mCommit and push now (Y/n)\e[0m"
-                read -n 1 -r;echo
-            else
-                echo -e "\e[32mEseguo\e[0m"
-                REPLY=Y
-            fi
-            
-            if [[ $REPLY =~ ^[Yy]$ ]] || [[ $REPLY == "" ]]; then
-                git add .
-                git commit -a -m"$(date)"
-                git push
-                pending_commit=false
-            fi
-            return
-        fi
-        
-        if [[ $pending_push ]]; then
-            if [[ $ONLY_VERBOSE == true ]]; then
-                return
-            fi
-            
-            if [[ $ASK_TO_EXECUTE == true ]]; then
-                echo -n -e "\e[32mPush now (Y/n)\e[0m"
-                read -n 1 -r; echo
-            else
-                echo -e "\e[32mEseguo\e[0m"
-                REPLY=Y
-            fi
-            
-            if [[ $REPLY =~ ^[Yy]$ ]] || [[ $REPLY == "" ]]; then
-                git push
-                pending_push=false
-            fi
-            
-            return
-        fi
-        
-        if [[ $pending_pull ]]; then
-            if [[ $ONLY_VERBOSE == true ]]; then
-                return
-            fi
-            
-            if [[ $ASK_TO_EXECUTE == true ]]; then
-                echo -n -e "\e[32mPull now (Y/n)\e[0m"
-                read -n 1 -r; echo
-            else
-                echo -e "\e[32mEseguo\e[0m"
-                REPLY=Y
-            fi
-            
-            if [[ $REPLY =~ ^[Yy]$ ]] || [[ $REPLY == "" ]]; then
-                git pull
-                pending_pull=false
-            fi
-            
-            return
-        fi
-    fi
-}
-
-scan-folder-recurse() {
-    for i in "$1"/*;do
-        if [ -d "$i" ];then
-            if [[ $(basename "$i") == $EXCLUDE_FOLDER ]]; then
-                echo -e "Dir $i -> \e[32m esclusa\e[0m"
-                continue
-            fi
-            status $i
-            if [[ $RECURSE == true ]]; then
-                scan-folder-recurse "$i"
-            fi
-        #elif [ -f "$i" ]; then
-            #echo "file: $i"
-        fi
-    done
-}
-
-#################################### entry-point ####################################
-# set default options
-START_PATH=$(pwd)
-FORCE_NIGHTLY_COMMIT=false
+START_PATH=$PWD
 RECURSE=false
 ONLY_VERBOSE=false
 ASK_TO_EXECUTE=true
+NIGHTLY=false
+EXCLUDES=()
 repo_count=0
 
-echo "-- $(basename "$0") Ver. $Version --"
-# parse command line
-POSITIONAL=()
-    while [[ $# -gt 0 ]]; do
-        key="$1"
+while (($#)); do
+    case $1 in
+        -h|--help) usage; exit 0 ;;
+        -p|--path)
+            (($# >= 2)) || fail "manca il percorso dopo $1"
+            START_PATH=$2; shift 2 ;;
+        -r|--recurse) RECURSE=true; shift ;;
+        -y|--yes) ASK_TO_EXECUTE=false; shift ;;
+        -v|--verbose) ONLY_VERBOSE=true; shift ;;
+        -n|--nigthly) NIGHTLY=true; shift ;;
+        -x|--exclude)
+            (($# >= 2)) || fail "manca il nome cartella dopo $1"
+            EXCLUDES+=("$2"); shift 2 ;;
+        *) fail "opzione sconosciuta: $1" ;;
+    esac
+done
 
-        case $key in
-            -r|--recurse)
-                RECURSE=true
-                shift # past argument
-                ;;
-            -y|--yes-to-all)
-                ASK_TO_EXECUTE=false
-                shift # past argument
-                ;;
-            -v|--verbose)
-                ONLY_VERBOSE=true
-                shift # past argument
-                ;;
-            -p|--path)
-                START_PATH="$2"
-                shift # past argument
-                shift # past value
-                ;;
-            -f|--force-commit-nightly)
-                FORCE_NIGHTLY_COMMIT=true
-                shift # past argument
-                ;;
-            -x|--exclude)
-                EXCLUDE_FOLDER="$2"
-                shift # past argument
-                shift # past value
-                ;;
-            -s|--sync-cmake-helper)
-                UPDATE_CMAKE_HELPER=true
-                shift # past argument
-                ;;
-            -h|--help)
-                print-usage
-                exit
-                ;;
-            *)        # unknown option
-            POSITIONAL+=("$1") # save it in an array for later
-            shift # past argument
-            ;;
-        esac
-    done
-set -- "${POSITIONAL[@]}" # restore positional parameters
+[[ -d "$START_PATH" ]] || fail "cartella non trovata: $START_PATH"
+START_PATH=$(cd -- "$START_PATH" && pwd -P) || fail "impossibile accedere a $START_PATH"
 
-if [[ $POSITIONAL ]]; then
-	echo -e "\e[31mUnknown option: ${POSITIONAL[@]}\e[0m"
-	print-usage
-	exit
-fi
+is_excluded() {
+    local name=$1 excluded
+    for excluded in "${EXCLUDES[@]}"; do [[ $name == "$excluded" ]] && return 0; done
+    return 1
+}
 
-#echo START_PATH=$START_PATH
-#echo FORCE_NIGHTLY_COMMIT=$FORCE_NIGHTLY_COMMIT
-#echo RECURSE=$RECURSE
-#echo ASK_TO_EXECUTE=$ASK_TO_EXECUTE
-#echo ONLY_VERBOSE=$ONLY_VERBOSE
-#echo EXCLUDE_FOLDER=$EXCLUDE_FOLDER
-
-if [[ $FORCE_NIGHTLY_COMMIT == true ]]; then
-    ASK_TO_EXECUTE=false
-fi
-
-if [[ $ASK_TO_EXECUTE == false ]];then
-    if [[ $ONLY_VERBOSE == true ]]; then
-        echo -e "\e[33mConflitto di opzioni: l'opzione -v verrà ignotata.\e[0m"
-        ONLY_VERBOSE=false
+run_action() {
+    local label=$1; shift
+    if $ONLY_VERBOSE; then printf '  Anteprima: %s\n' "$label"; return 0; fi
+    if $ASK_TO_EXECUTE; then
+        local answer
+        read -r -p "  $label? (Y/n) " answer || answer=n
+        [[ -z $answer || $answer =~ ^[Yy]$ ]] || { echo '  Saltato'; return 1; }
+    else
+        printf '  Eseguo: %s\n' "$label"
     fi
-    
-fi
+    "$@"
+}
 
-# First this folder
-status $START_PATH
-
-# Then 1 level deep (or recurse if -r is set)
-scan-folder-recurse $START_PATH
-if [[ $repo_count == 0 ]]; then
-    if [[ $RECURSE == false ]]; then
-        echo "No repo found, try to use -r option"
+nightly_commit() {
+    local repo=$1 original branch_exists=0 stash_id='' dirty=0
+    original=$(git -C "$repo" symbolic-ref --quiet --short HEAD) || {
+        echo '  Nightly non eseguibile: HEAD scollegato.'; return 1;
+    }
+    git -C "$repo" show-ref --verify --quiet refs/remotes/origin/nigthly || {
+        echo '  Nightly non eseguibile: origin/nigthly non esiste (eseguire fetch e creare il branch remoto).'; return 1;
+    }
+    if [[ -n $(git -C "$repo" status --porcelain=v1 --untracked-files=all) ]]; then dirty=1; fi
+    if ((dirty)); then
+        $ONLY_VERBOSE && { echo '  Anteprima: stash modifiche, checkout nigthly da origin/nigthly, ripristino modifiche, commit e push, ritorno al branch iniziale.'; return 0; }
+        git -C "$repo" stash push --include-untracked -m "git-allstatus nightly $(date +%Y%m%d%H%M%S)" || return 1
+        stash_id=$(git -C "$repo" rev-parse -q --verify refs/stash 2>/dev/null || true)
     fi
-else
-    echo "-- Processed $repo_count repo --"
-fi
+    if git -C "$repo" show-ref --verify --quiet refs/heads/nigthly; then
+        git -C "$repo" checkout nigthly || return 1
+        git -C "$repo" merge --ff-only origin/nigthly || { echo '  Branch nigthly locale non aggiornabile in fast-forward;'; git -C "$repo" checkout "$original"; return 1; }
+    else
+        git -C "$repo" checkout -b nigthly --track origin/nigthly || { git -C "$repo" checkout "$original"; return 1; }
+    fi
+    if [[ -n $stash_id ]]; then
+        if ! git -C "$repo" stash pop; then
+            echo '  Ripristino stash non riuscito; modifiche conservate nello stash. Risolvi i conflitti e riprova.'
+            git -C "$repo" checkout "$original" || true
+            return 1
+        fi
+    fi
+    if [[ -n $(git -C "$repo" status --porcelain=v1 --untracked-files=all) ]]; then
+        git -C "$repo" add -A -- && git -C "$repo" commit -m "Nightly Commit" || { git -C "$repo" checkout "$original" || true; return 1; }
+        git -C "$repo" push origin nigthly || { git -C "$repo" checkout "$original" || true; return 1; }
+    else
+        echo '  Nessuna modifica da committare su nigthly.'
+    fi
+    git -C "$repo" checkout "$original"
+}
+
+process_repo() {
+    local repo=$1 branch upstream ahead behind dirty untracked staged unstaged action answer
+    ((repo_count++))
+    printf '\nRepository: %s\n' "$repo"
+    git -C "$repo" rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo '  Repository non valido; saltato.'; return; }
+    git -C "$repo" fetch --all --prune
+    local fetch_rc=$?
+    ((fetch_rc == 0)) || { echo '  Fetch fallito; nessuna azione automatica.'; return; }
+
+    if $NIGHTLY; then
+        if $ONLY_VERBOSE; then
+            [[ -n $(git -C "$repo" status --porcelain=v1 --untracked-files=all) ]] && nightly_commit "$repo" || echo '  Nessuna modifica locale: nightly non necessario.'
+        else
+            if $ASK_TO_EXECUTE; then
+                read -r -p "  Creare/aggiornare nigthly da origin/nigthly e pubblicare le modifiche? (Y/n) " answer || answer=n
+                [[ -z $answer || $answer =~ ^[Yy]$ ]] || { echo '  Saltato'; return; }
+            fi
+            nightly_commit "$repo"
+        fi
+        return
+    fi
+
+    branch=$(git -C "$repo" symbolic-ref --quiet --short HEAD 2>/dev/null || echo '(detached HEAD)')
+    upstream=$(git -C "$repo" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)
+    dirty=$(git -C "$repo" status --porcelain=v1 --untracked-files=all)
+    if [[ -z $upstream ]]; then
+        echo "  Branch $branch senza upstream; controlla la configurazione manualmente."
+        [[ -z $dirty ]] && echo '  Albero di lavoro pulito.' || echo '  Modifiche locali presenti.'
+        return
+    fi
+    read -r ahead behind < <(git -C "$repo" rev-list --left-right --count "$upstream...HEAD" 2>/dev/null | awk '{print $2, $1}')
+    ahead=${ahead:-0}; behind=${behind:-0}
+    [[ -z $dirty ]] && echo '  Albero di lavoro pulito.' || echo '  Modifiche locali presenti (staged, unstaged o non tracciate).'
+    printf '  Branch %s: %s commit da push, %s da pull.\n' "$branch" "$ahead" "$behind"
+    if ((ahead > 0 && behind > 0)); then echo '  Branch divergenti; serve un intervento manuale.'; return; fi
+
+    if [[ -n $dirty ]]; then
+        echo '  Azione necessaria: commit delle modifiche locali.'
+        if ((behind > 0)); then echo '  Pull sospeso finché ci sono modifiche locali.'; fi
+        if $ONLY_VERBOSE; then return; fi
+        if $ASK_TO_EXECUTE; then read -r -p '  Aggiungere, committare e pushare le modifiche? (Y/n) ' answer || answer=n; [[ -z $answer || $answer =~ ^[Yy]$ ]] || return
+        fi
+        git -C "$repo" add -A -- && git -C "$repo" commit -m "$(date '+%Y-%m-%d %H:%M:%S %z')" || { echo '  Commit fallito.'; return; }
+        git -C "$repo" push || echo '  Push fallito.'
+        return
+    fi
+    if ((behind > 0)); then
+        echo '  Azione necessaria: pull fast-forward.'
+        if $ONLY_VERBOSE; then return; fi
+        if $ASK_TO_EXECUTE; then read -r -p '  Eseguire il pull? (Y/n) ' answer || answer=n; [[ -z $answer || $answer =~ ^[Yy]$ ]] || return; fi
+        git -C "$repo" pull --ff-only || echo '  Pull fallito; verificare manualmente.'
+        return
+    fi
+    if ((ahead > 0)); then
+        echo '  Azione necessaria: push.'
+        if $ONLY_VERBOSE; then return; fi
+        if $ASK_TO_EXECUTE; then read -r -p '  Eseguire il push? (Y/n) ' answer || answer=n; [[ -z $answer || $answer =~ ^[Yy]$ ]] || return; fi
+        git -C "$repo" push || echo '  Push fallito.'
+        return
+    fi
+    echo '  Aggiornato.'
+}
+
+scan_dir() {
+    local dir=$1 depth=${2:-0} child name gitdir
+    # A repository is a scan leaf, so nested repositories inside it are not visited.
+    if git -C "$dir" rev-parse --show-toplevel >/dev/null 2>&1; then
+        local top
+        top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
+        top=$(cd -- "$top" && pwd -P) || return
+        process_repo "$top"
+        return
+    fi
+    if [[ $RECURSE != true && $depth -ge 1 ]]; then return; fi
+    while IFS= read -r -d '' child; do
+        name=${child##*/}
+        is_excluded "$name" && { printf 'Esclusa: %s\n' "$child"; continue; }
+        scan_dir "$child" $((depth + 1))
+    done < <(find "$dir" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null)
+}
+
+printf '%s\n' "-- $(basename "$0") Ver. $Version --"
+scan_dir "$START_PATH"
+if ((repo_count == 0)); then echo 'Nessun repository trovato.'; else printf '\n-- Processati %s repository --\n' "$repo_count"; fi
+
+
