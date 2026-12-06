@@ -1,125 +1,142 @@
 #!/usr/bin/env bash
-VERSION=1.0.2
-GOLDLAKE_REPO="git@gitlab.com:durydevelop/cpp/src-mcu/rpi/goldlake.git"
-EMSDK_REPO="https://github.com/emscripten-core/emsdk.git"
+set -euo pipefail
 
-CURR_DIR=$(cd -- "$(dirname -- "$0")" && pwd) || exit 1
-LIB_FILE="$CURR_DIR/lib.sh"
-if [[ ! -f "$LIB_FILE" ]]; then echo "Required library not found: $LIB_FILE" >&2; exit 1; fi
-echo "Using $LIB_FILE"
-source "$LIB_FILE" || exit 1
+# Guida allo script
+# -----------------
+# Configura l'ambiente di sviluppo Goldlake installando i componenti mancanti.
+# Lo schema seguente mostra il flusso principale:
+#
+#   install-goldlake-dev.sh
+#       |
+#       +--> Verifica/crea goldlake
+#       |       |
+#       |       +--> Clona il repository solo se necessario
+#       |
+#       +--> Verifica/installa Emscripten SDK
+#       |       |
+#       |       +--> Aggiorna e attiva SDK latest
+#       |       +--> Configura ~/.bashrc
+#       |
+#       +--> Verifica/installa dipendenze grafiche e di sviluppo
+#               |
+#               +--> mesa-common-dev
+#               +--> librerie X11, Xrandr, Xi, Xinerama e Xcursor
+#               +--> libgbm-dev
+#               +--> libsdbus-c++-dev
+#               +--> doxygen
+#
+# Il script e' pensato per essere rilanciato: repository, directory, righe
+# .bashrc e pacchetti gia' presenti vengono normalmente lasciati invariati.
 
-if [[ -z "$DDEV_ROOT" ]]; then
-	echo "DDEV_ROOT is not set. Source the DDEV environment and rerun this script." >&2
+
+VERSION=1.1.0
+
+## Use lib.sh as functions library
+# Full path of the current script
+THIS=`readlink -f "${BASH_SOURCE[0]}" 2>/dev/null||echo $0`
+# The directory where current script resides
+DIR=`dirname "${THIS}"`
+# Include script library ('Dot' means 'source', i.e. 'include':)
+echo "Using $DIR/lib.sh"
+source "$DIR/lib.sh"
+
+usage() {
+	cat <<'EOF'
+Uso:
+  install-goldlake-dev.sh [--check] [--yes]
+
+--check  Verifica lo stato senza installare o modificare.
+--yes    Non chiede conferme durante l'installazione.
+EOF
+}
+
+CHECK_ONLY=0
+ASSUME_YES=0
+for arg in "$@"; do
+	case "$arg" in
+		--check) CHECK_ONLY=1 ;;
+		--yes) ASSUME_YES=1 ;;
+		-h|--help) usage; exit 0 ;;
+		*) echo "Opzione sconosciuta: $arg" >&2; usage >&2; exit 2 ;;
+	esac
+done
+
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+APP_DIR=$(cd -- "$SCRIPT_DIR/../.." && pwd)
+CPP_ROOT=$(cd -- "$APP_DIR/../../../" && pwd)
+GOLDLAKE_ROOT=${GOLDLAKE_ROOT:-$APP_DIR}
+DDEV_ROOT=${DDEV_ROOT:-$(cd -- "$CPP_ROOT/.." && pwd)}
+EMSDK_ROOT=${EMSDK_ROOT:-"$CPP_ROOT/lib/emsdk"}
+
+if [[ $CHECK_ONLY -eq 0 && $ASSUME_YES -eq 0 && ! -t 0 ]]; then
+	echo "Lo script richiede conferme ma stdin non è un terminale. Usa --yes o --check." >&2
 	exit 2
 fi
-DDEV_ROOT=$(realpath -m -- "$DDEV_ROOT") || exit 2
 
-if [[ $(id -u) -eq 0 && -n "$SUDO_USER" ]]; then
-	user_home=$(getent passwd "$SUDO_USER" | cut -d: -f6)
-	if [[ -n "$user_home" ]]; then
-		HOME=$user_home
-	fi
-fi
-if [[ -z "$HOME" ]]; then
-	echo "Cannot determine the user's home directory." >&2
-	exit 2
-fi
-
-GOLDLAKE_PATH="$DDEV_ROOT/cpp/src-mcu/rpi/goldlake"
-EMSDK_ROOT="$DDEV_ROOT/cpp/lib/emsdk"
-
-echo "Checking repository access..."
-git_check_repo "$GOLDLAKE_REPO"
-repo_status=$?
-if [[ $repo_status -ne 0 ]]; then
-	echo "Goldlake repository check failed (status $repo_status); no packages were installed." >&2
-	exit 1
-fi
-
-INSTALL_EMSDK=0
-if [[ -x "$EMSDK_ROOT/emsdk" ]]; then
-	INSTALL_EMSDK=1
-elif [[ -e "$EMSDK_ROOT" ]]; then
-	echo "Emscripten destination exists but is incomplete: $EMSDK_ROOT" >&2
-	exit 1
+#################################### entry-point ####################################
+if [[ -d "$GOLDLAKE_ROOT/.git" ]]; then
+	echo -e "Checking for \e[33m$GOLDLAKE_ROOT\e[0m repo \e[32mOK\e[0m"
+elif [[ $CHECK_ONLY -eq 1 ]]; then
+	echo -e "\e[33mRepository Goldlake mancante: $GOLDLAKE_ROOT\e[0m"
 else
-	echo -n "emsdk is not installed, install it? "
-	read -p "(Y/n) " -n 1 -r || REPLY=""
-	echo
-	if [[ "$REPLY" =~ ^[Nn]$ ]]; then
-		exit 1
-	fi
-	git_check_repo "$EMSDK_REPO"
-	repo_status=$?
-	if [[ $repo_status -ne 0 ]]; then
-		echo "emsdk repository check failed (status $repo_status); no packages were installed." >&2
-		exit 1
-	fi
-	INSTALL_EMSDK=1
+	dir_create_if_not_exists "$(dirname "$GOLDLAKE_ROOT")"
+	git_clone_if_not_exists "$GOLDLAKE_ROOT" git@gitlab.com:durydevelop/cpp/src-mcu/rpi/goldlake.git
 fi
 
-install_if_not_exists mesa-common-dev --no-ask || exit 1
-install_if_not_exists libx11-dev --no-ask || exit 1
-install_if_not_exists libxrandr-dev --no-ask || exit 1
-install_if_not_exists libxinerama-dev --no-ask || exit 1
-install_if_not_exists libxi-dev --no-ask || exit 1
-install_if_not_exists libgbm-dev --no-ask || exit 1
-install_if_not_exists libsdbus-c++-dev --no-ask || exit 1
-install_if_not_exists doxygen --no-ask || exit 1
-if [[ "$OSTYPE" == linux* ]]; then
-	install_if_not_exists libxcursor-dev --no-ask || exit 1
-fi
-if [[ ! -x "$EMSDK_ROOT/emsdk" ]]; then
-	install_if_not_exists bzip2 --no-ask || exit 1
-fi
-
-dir_create_if_not_exists "$(dirname -- "$GOLDLAKE_PATH")" || exit 1
-dir_create_if_not_exists "$(dirname -- "$EMSDK_ROOT")" || exit 1
-git_clone_if_not_exists "$GOLDLAKE_PATH" "$GOLDLAKE_REPO" || exit 1
-
-if [[ $INSTALL_EMSDK -eq 1 ]]; then
-	git_clone_if_not_exists "$EMSDK_ROOT" "$EMSDK_REPO" || exit 1
-	echo -e "\e[33mInstall and activate emsdk\e[0m"
-	if ! (cd "$EMSDK_ROOT" && EMSDK_QUIET=1 ./emsdk install latest); then
-		echo "emsdk install failed." >&2
-		exit 1
-	fi
-	if ! (cd "$EMSDK_ROOT" && EMSDK_QUIET=1 ./emsdk activate latest --permanent); then
-		echo "emsdk activation failed." >&2
-		exit 1
-	fi
-fi
-
-shell_rc="$HOME/.bashrc"
-if [[ ! -f "$shell_rc" ]]; then
-	if [[ -f "$HOME/.zshrc" ]]; then
-		shell_rc="$HOME/.zshrc"
+if [[ ! -d "$EMSDK_ROOT/.git" ]]; then
+	if [[ $CHECK_ONLY -eq 1 ]]; then
+		echo -e "\e[33mEMSDK non installato: $EMSDK_ROOT\e[0m"
 	else
-		shell_rc="$HOME/.bashrc"
+		if [[ $ASSUME_YES -eq 0 ]]; then
+			read -r -p "emsdk non è installato. Installarlo? [Y/n] " REPLY
+			echo
+			if [[ $REPLY =~ ^[Nn]$ ]]; then
+				exit 1
+			fi
+		fi
+		install_if_not_exists bzip2 --no-ask
+		dir_create_if_not_exists "$(dirname "$EMSDK_ROOT")"
+		git_clone_if_not_exists "$EMSDK_ROOT" https://github.com/emscripten-core/emsdk.git
 	fi
 fi
-touch "$shell_rc" || { echo "Cannot update $shell_rc" >&2; exit 1; }
 
-# Remove the hardcoded block written by older versions.
-if grep -Fq '/home/fabio/Dev/cpp/lib/emsdk/emsdk_env.sh' "$shell_rc"; then
-	sed -i '/^# Emscripten SDK$/,/^fi$/d' "$shell_rc" || exit 1
-fi
-
-managed_marker="# Managed Emscripten SDK environment (install-goldlake-dev.sh)"
-printf -v emsdk_env_path '%q' "$EMSDK_ROOT/emsdk_env.sh"
-if grep -Fqx "$managed_marker" "$shell_rc"; then
-	if ! grep -Fqx "if [ -f $emsdk_env_path ]; then" "$shell_rc" || \
-	   ! grep -Fqx "    EMSDK_QUIET=1 . $emsdk_env_path" "$shell_rc" || \
-	   ! grep -Fqx "fi # End Managed Emscripten SDK environment" "$shell_rc"; then
-		sed -E -i '/^# Managed Emscripten SDK environment \(install-goldlake-dev\.sh\)$/,/^fi( # End Managed Emscripten SDK environment)?$/d' "$shell_rc" || exit 1
+if [[ -d "$EMSDK_ROOT/.git" && $CHECK_ONLY -eq 0 ]]; then
+	EMSDK_QUIET=1
+	if [[ ! -f "$EMSDK_ROOT/emsdk_env.sh" || ! -f "$EMSDK_ROOT/.emscripten" ]]; then
+		echo -e "\e[33mInstall and activate emsdk latest\e[0m"
+		(
+			cd "$EMSDK_ROOT"
+			./emsdk install latest
+			./emsdk activate latest --permanent
+		)
 	fi
 fi
-write_line_in_file_if_not_exists "$shell_rc" "$managed_marker" || exit 1
-write_line_in_file_if_not_exists "$shell_rc" "if [ -f $emsdk_env_path ]; then" || exit 1
-write_line_in_file_if_not_exists "$shell_rc" "    EMSDK_QUIET=1 . $emsdk_env_path" || exit 1
-write_line_in_file_if_not_exists "$shell_rc" "fi # End Managed Emscripten SDK environment" || exit 1
 
-if [[ -z "$EMSDK" ]]; then
-	echo 'Restart your shell to load Emscripten, or source the updated shell configuration.'
+if [[ $CHECK_ONLY -eq 0 && -f "$EMSDK_ROOT/emsdk_env.sh" ]]; then
+	replace_managed_block \
+		"$HOME/.bashrc" \
+		"GOLDLAKE EMSDK" \
+		$'if [ -f "'"$EMSDK_ROOT"'/emsdk_env.sh" ]; then\n    EMSDK_QUIET=1 . "'"$EMSDK_ROOT"'/emsdk_env.sh"\nfi'
+	if [[ -z "${EMSDK:-}" ]]; then
+		echo -e "\e[38;5;9mYou need to restart your shell or run: source ~/.bashrc\e[0m"
+	fi
+elif [[ $CHECK_ONLY -eq 1 && -f "$EMSDK_ROOT/emsdk_env.sh" ]]; then
+	echo -e "\e[32mEMSDK installato: $EMSDK_ROOT\e[0m"
 fi
+
+PACKAGES=(mesa-common-dev libx11-dev libxrandr-dev libxinerama-dev libxi-dev libgbm-dev libsdbus-c++-dev doxygen)
+if [[ "$OSTYPE" == linux* ]]; then
+	PACKAGES+=(libxcursor-dev)
+fi
+
+for pkg in "${PACKAGES[@]}"; do
+	if [[ $CHECK_ONLY -eq 1 ]]; then
+		if dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q '^install ok installed$'; then
+			echo -e "\e[32mOK\e[0m $pkg"
+		else
+			echo -e "\e[33mMISSING\e[0m $pkg"
+		fi
+	else
+		install_if_not_exists "$pkg" --no-ask
+	fi
+done

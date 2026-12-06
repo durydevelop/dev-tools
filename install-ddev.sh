@@ -148,7 +148,7 @@ function git_clone_if_not_exists() {
             echo -e "\e[1;41mWrong origin: $current_remote (expected $2)\e[0m"
             return 1
         fi
-        echo -e "\e[32mOK (correct origin)\e[0m"
+        echo -e "\e[32mOK (correct origin)\e[0m"
         if [[ $UPDATE_REPOS == 1 ]]; then
             local worktree_status
             worktree_status=$(git -C "$1" status --porcelain --untracked-files=normal)
