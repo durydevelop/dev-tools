@@ -4,6 +4,8 @@
 
 Version=2.0.5
 INSTALL_ALL=0
+YES=0
+UPDATE_REPOS=0
 ENV_DDEV_GSOAP_TEMPLATES="DDEV_GSOAP_TEMPLATES"
 ENV_DDEV_ROOT_PATH="DDEV_ROOT"
 ENV_DDEV_TOOLS_PATH="DDEV_TOOLS"
@@ -35,9 +37,11 @@ REPO_QT_ADS=https://github.com/githubuser0xFFFF/Qt-Advanced-Docking-System.git
 
 print-usage() {
     echo "Install Dury Develop Framework dependencies and repositories."
-    echo "Usage: $(basename "$0") [-p <path>] [-h]"
+    echo "Usage: $(basename "$0") [-p <path>] [-y] [-u] [-h]"
     echo "Options:"
-	echo -e "-p, --path <path>\tInstall in <path> folder."
+    echo -e "-p, --path <path>\tInstall in <path> folder."
+    echo -e "-y, --yes\t\tSkip confirmations and install missing packages (sudo may request a password)."
+    echo -e "-u, --update\tUpdate existing clean repositories with fast-forward only."
     echo -e "-h, --help\t\tPrint this help."
     echo "Before installing packages, the script checks access to every repository."
 }
@@ -94,7 +98,7 @@ function install_if_not_exists() {
 			echo -e -n "\e[33m$PKG is not installed, install it? \e[0m"
 			read -p "(Y/n/a) " -n 1 -r
 			echo
-			if [[ $REPLY =~ ^[Nn]$ ]]; then
+			if [[ $YES == 0 && $REPLY =~ ^[Nn]$ ]]; then
 				return 1
 			fi
 			if [[ $REPLY =~ ^[Aa]$ ]]; then
@@ -144,7 +148,20 @@ function git_clone_if_not_exists() {
             echo -e "\e[1;41mWrong origin: $current_remote (expected $2)\e[0m"
             return 1
         fi
-        echo -e "\e[32mOK (correct origin)\e[0m"
+        echo -e "\e[32mOK (correct origin)\e[0m"
+        if [[ $UPDATE_REPOS == 1 ]]; then
+            local worktree_status
+            worktree_status=$(git -C "$1" status --porcelain --untracked-files=normal)
+            if [[ -n "$worktree_status" ]]; then
+                echo -e "\e[1;41mRepository has local changes; refusing to update\e[0m"
+                return 1
+            fi
+            echo -e "Updating repository with fast-forward only..."
+            if ! git -C "$1" pull --ff-only; then
+                echo -e "\e[1;41mRepository update failed\e[0m"
+                return 1
+            fi
+        fi
     elif [[ ! -e "$1" ]]; then
         echo ""
         echo -e "\e[33mCloning $2\e[0m"
@@ -218,6 +235,15 @@ POSITIONAL=()
     while [[ $# -gt 0 ]]; do
         key="$1"
         case $key in
+            -y|--yes)
+                YES=1
+                INSTALL_ALL=1
+                shift
+                ;;
+            -u|--update)
+                UPDATE_REPOS=1
+                shift
+                ;;
             -p|--path)
                 if [[ $# -lt 2 || -z "$2" ]]; then
                     echo "Option $1 requires a path" >&2
@@ -338,9 +364,9 @@ if [[ $CURR_DDEV_ROOT_PATH == "" ]]; then
 		DDEV_ROOT_PATH=$(realpath -m -- "$DDEV_ROOT_PATH")
 		echo -n "Use $DDEV_ROOT_PATH as $ENV_DDEV_ROOT_PATH environment?"
 	fi
-	read -p "(Y/n)" -n 1 -r
+	if [[ $YES == 0 ]]; then read -p "(Y/n)" -n 1 -r; fi
 	echo
-	if [[ $REPLY =~ ^[Nn]$ ]]; then
+	if [[ $YES == 0 && $REPLY =~ ^[Nn]$ ]]; then
 		read -p "New path: " -r
 		if [[ $REPLY = "" ]]; then
 			exit 1
@@ -359,9 +385,9 @@ else
 			# Different from now
 			echo -e -n "Current $ENV_DDEV_ROOT_PATH env is \e[33m$CURR_DDEV_ROOT_PATH\e[0m, you entered \e[33m$DDEV_ROOT_PATH\e[0m "
 			echo -n "use it as new $ENV_DDEV_ROOT_PATH environment."
-			read -p "(Y/n)" -n 1 -r
+			if [[ $YES == 0 ]]; then read -p "(Y/n)" -n 1 -r; fi
 			echo
-			if [[ $REPLY =~ ^[Nn]$ ]]; then
+			if [[ $YES == 0 && $REPLY =~ ^[Nn]$ ]]; then
 				exit 1
 			fi
 			dir_create_if_not_exists "$DDEV_ROOT_PATH"
@@ -444,7 +470,7 @@ fi
 if [[ -f "$HOME/.zshrc" ]]; then
 	echo "Update .zshrc"
 	write_line_in_file_if_not_exists "$HOME/.zshrc" '. "$HOME/.ddev/ddev-env"'
-if
+fi
 if [[ -f "$HOME/.bashrc" ]]; then
 	echo "Update .bashrc"
 	write_line_in_file_if_not_exists "$HOME/.bashrc" '. "$HOME/.ddev/ddev-env"'
